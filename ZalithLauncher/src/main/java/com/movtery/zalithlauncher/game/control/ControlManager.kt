@@ -31,6 +31,7 @@ import com.movtery.zalithlauncher.path.PathManager
 import com.movtery.zalithlauncher.setting.ControlSettings
 import com.movtery.zalithlauncher.utils.file.readString
 import com.movtery.zalithlauncher.utils.logging.Logger
+import com.tencent.mmkv.MMKV
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,6 +46,7 @@ import java.io.File
 import java.io.InputStream
 
 private const val TAG = "ControlManager"
+private const val FORJA_LAYOUT_MIGRATION_KEY = "forja_clean_layout_v1"
 
 /**
  * 控制布局管理者
@@ -82,9 +84,35 @@ object ControlManager {
                 }
             if (files.isEmpty()) {
                 unpackDefaultControl(context)
+            } else {
+                upgradeOldDefaultControlIfNeeded(context, files)
             }
             refresh()
         }
+    }
+
+    private suspend fun upgradeOldDefaultControlIfNeeded(
+        context: Context,
+        files: List<File>,
+    ) = withContext(Dispatchers.IO) {
+        val prefs = MMKV.mmkvWithID("forja_server_pack", MMKV.MULTI_PROCESS_MODE)
+        if (prefs.decodeBool(FORJA_LAYOUT_MIGRATION_KEY, false)) return@withContext
+
+        files.forEach { file ->
+            runCatching {
+                val layout = loadLayoutFromFileUncheck(file)
+                val isOldDefault = layout.info.name.default == "default" &&
+                    layout.info.author.default == "MovTery" &&
+                    layout.info.versionCode == 0
+                if (isOldDefault) {
+                    context.copyAssetFile(fileName = "default_layout.json", output = file, overwrite = true)
+                    Logger.info(TAG, "Updated legacy default control layout: ${file.name}")
+                }
+            }.onFailure { e ->
+                Logger.warning(TAG, "Failed to inspect control layout ${file.name}", e)
+            }
+        }
+        prefs.encode(FORJA_LAYOUT_MIGRATION_KEY, true)
     }
 
     fun refresh() {
