@@ -97,9 +97,14 @@ object HomeCards {
 
     /** 系统卡片（不可变更） */
     fun systemCards(): List<SystemCard> = buildList {
+        add(serverPackCard())
         if (BuildConfig.DEBUG) {
             add(debugWarningCard())
         }
+    }
+
+    private fun serverPackCard() = SystemCard(id = "system_server_pack") {
+        ServerPackHomeCard()
     }
 
     /**

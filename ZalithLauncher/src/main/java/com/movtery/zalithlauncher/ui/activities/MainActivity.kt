@@ -51,6 +51,7 @@ import com.movtery.zalithlauncher.game.control.ControlManager
 import com.movtery.zalithlauncher.game.path.getVersionsHome
 import com.movtery.zalithlauncher.game.plugin.PluginLoader
 import com.movtery.zalithlauncher.game.renderer.Renderers
+import com.movtery.zalithlauncher.game.serverpack.ServerPackManager
 import com.movtery.zalithlauncher.game.version.installed.Version
 import com.movtery.zalithlauncher.game.version.installed.VersionsManager
 import com.movtery.zalithlauncher.notification.NotificationManager
@@ -73,6 +74,7 @@ import com.movtery.zalithlauncher.ui.screens.NormalNavKey
 import com.movtery.zalithlauncher.ui.screens.content.elements.Background
 import com.movtery.zalithlauncher.ui.screens.content.elements.LaunchGameOperation
 import com.movtery.zalithlauncher.ui.screens.content.elements.TitleTaskFlowDialog
+import com.movtery.zalithlauncher.ui.screens.content.home.ServerPackDialogHost
 import com.movtery.zalithlauncher.ui.screens.content.navigateToLogView
 import com.movtery.zalithlauncher.ui.screens.content.navigateToWeb
 import com.movtery.zalithlauncher.ui.screens.main.MainScreen
@@ -228,11 +230,9 @@ class MainActivity : BaseAppCompatActivity() {
         //初始化通知管理（创建渠道）
         NotificationManager.initManager(this)
 
-        //检查更新
-        if (!isImporting && launcherUpgradeViewModel.operation == LauncherUpgradeOperation.None) {
-            lifecycleScope.launch {
-                launcherUpgradeViewModel.checkOnAppStart()
-            }
+        //Verifica e instala/atualiza automaticamente o pacote do servidor
+        if (!isImporting) {
+            ServerPackManager.checkAndAutoSync(this@MainActivity)
         }
 
         //拉取当月赞助者数据
@@ -554,6 +554,15 @@ class MainActivity : BaseAppCompatActivity() {
                     },
                     confirmResult = {
                         vulkanCheckerViewModel.resumeCont()
+                    }
+                )
+
+                //Progresso da instalação/atualização automática do pacote do servidor
+                ServerPackDialogHost(
+                    onKeepScreenChanged = { on ->
+                        lifecycleScope.launch {
+                            keepScreen(on)
+                        }
                     }
                 )
             }

@@ -1,19 +1,53 @@
-name: Build CI
+name: Build & Publish APK
 
 on:
   push:
     branches:
-      - '**'
+      - main
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   Build:
     uses: ./.github/workflows/build.yml
     with:
-      variant: Debug
+      variant: Release
     secrets:
       KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
       STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
       OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
       CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
       LEGAL_DOCS_TOKEN: ${{ secrets.LEGAL_DOCS_TOKEN }}
+
+  Publish-Release:
+    needs: Build
+    runs-on: ubuntu-latest
+    if: success()
+
+    steps:
+      - name: Download APKs
+        uses: actions/download-artifact@v8
+        with:
+          path: ./artifacts
+
+      - name: Organize APKs
+        run: |
+          mkdir -p ./apks
+          find ./artifacts -name "*.apk" -type f -exec cp {} ./apks/ \;
+          ls -lh ./apks/
+
+      - name: Publish to GitHub Release (latest)
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: latest
+          name: Zalith Launcher 2 — Forja & Núcleo
+          body: |
+            Versão personalizada do Zalith Launcher 2 com instalação e atualização automática do pacote de celular (**NeoForge 1.21.1**).
+
+            - **arm64-v8a**: recomendado para a maioria dos celulares Android (arquivo menor).
+            - **universal (sem sufixo)**: compatível com qualquer Android.
+          make_latest: true
+          files: ./apks/*.apk
+          fail_on_unmatched_files: true

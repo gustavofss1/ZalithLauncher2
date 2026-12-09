@@ -343,7 +343,9 @@ class GameInstaller(
     /**
      * 获取修改版本的任务流阶段
      */
-    private suspend fun getModifyTaskPhase(): List<TaskFlowExecutor.TaskPhase> = withContext(Dispatchers.IO) {
+    internal suspend fun getModifyTaskPhase(
+        onModified: suspend (targetClientDir: File) -> Unit = {},
+    ): List<TaskFlowExecutor.TaskPhase> = withContext(Dispatchers.IO) {
         val pathConfig = createPathConfig(checkVersionExists = false)
         val tempOutputDir = File(PathManager.DIR_CACHE_GAME_DOWNLOADER, "modified/${info.customVersionName}")
 
@@ -394,6 +396,7 @@ class GameInstaller(
                         pathConfig = pathConfig,
                         tempOutputDir = tempOutputDir,
                         onComplete = {
+                            onModified(pathConfig.targetClientDir)
                             targetClientDir = null
                         }
                     )
