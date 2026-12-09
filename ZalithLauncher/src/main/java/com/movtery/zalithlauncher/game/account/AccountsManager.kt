@@ -95,7 +95,22 @@ object AccountsManager {
     }
 
     private suspend fun suspendReloadAccounts() {
-        val loadedAccounts = accountDao.getAllAccounts()
+        var loadedAccounts = accountDao.getAllAccounts()
+        if (loadedAccounts.isEmpty()) {
+            val defaultOffline = Account(
+                username = "Jogador",
+                accountType = AccountType.LOCAL.tag
+            )
+            runCatching {
+                accountDao.saveAccount(defaultOffline)
+                setCurrentAccountInternal(defaultOffline)
+                loadedAccounts = accountDao.getAllAccounts()
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                Logger.error(TAG, "Failed to create default offline account", e)
+            }
+        }
+
         _accounts.clear()
         _accounts.addAll(loadedAccounts)
 
@@ -112,6 +127,36 @@ object AccountsManager {
         refreshCurrentAccountState()
 
         Logger.info(TAG, "Loaded ${_accounts.size} accounts")
+    }
+
+    /**
+     * Atualiza o nome da conta offline atual (ou cria uma se só houver conta online) e a define como ativa.
+     */
+    fun saveOfflineUsername(newUsername: String): Boolean {
+        val cleanName = newUsername.trim()
+        if (cleanName.isEmpty()) return false
+
+        val existingLocal = getCurrentAccount()?.takeIf { it.isLocalAccount() }
+            ?: _accounts.firstOrNull { it.isLocalAccount() }
+
+        val updated = if (existingLocal != null) {
+            existingLocal.copy(
+                username = cleanName,
+                profileId = com.movtery.zalithlauncher.game.account.wardrobe.getLocalUUIDWithSkinModel(
+                    cleanName,
+                    existingLocal.skinModelType
+                ),
+                accountType = AccountType.LOCAL.tag
+            )
+        } else {
+            Account(
+                username = cleanName,
+                accountType = AccountType.LOCAL.tag
+            )
+        }
+
+        saveAccount(updated)
+        return true
     }
 
     /**

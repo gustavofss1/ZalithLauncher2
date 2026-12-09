@@ -98,6 +98,8 @@ object HomeCards {
     /** 系统卡片（不可变更） */
     fun systemCards(): List<SystemCard> = buildList {
         add(serverPackCard())
+        add(offlineAccountCard())
+        add(microsoftLoginCard())
         if (BuildConfig.DEBUG) {
             add(debugWarningCard())
         }
@@ -105,6 +107,14 @@ object HomeCards {
 
     private fun serverPackCard() = SystemCard(id = "system_server_pack") {
         ServerPackHomeCard()
+    }
+
+    private fun offlineAccountCard() = SystemCard(id = "system_offline_account") {
+        OfflineAccountHomeCard()
+    }
+
+    private fun microsoftLoginCard() = SystemCard(id = "system_microsoft_login") {
+        MicrosoftLoginHomeCard()
     }
 
     /**

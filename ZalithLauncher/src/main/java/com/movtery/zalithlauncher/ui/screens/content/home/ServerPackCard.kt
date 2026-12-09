@@ -18,6 +18,7 @@
 
 package com.movtery.zalithlauncher.ui.screens.content.home
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,27 +28,43 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.movtery.zalithlauncher.R
+import com.movtery.zalithlauncher.game.account.AccountsManager
+import com.movtery.zalithlauncher.game.account.isLocalAccount
+import com.movtery.zalithlauncher.game.account.isMicrosoftAccount
 import com.movtery.zalithlauncher.game.serverpack.ServerPackManager
 import com.movtery.zalithlauncher.ui.components.BackgroundCard
 import com.movtery.zalithlauncher.ui.components.SimpleAlertDialog
 import com.movtery.zalithlauncher.ui.screens.content.elements.TitleTaskFlowDialog
+
+/** Callback fornecido pela LauncherScreen para abrir o login de conta Microsoft. */
+val LocalConnectMicrosoftAccount = staticCompositionLocalOf<() -> Unit> { {} }
 
 /**
  * Cartão na tela inicial com o botão "Atualizar pacote" integrado ao site do servidor.
@@ -170,6 +187,145 @@ fun ServerPackHomeCard(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Caixa na tela inicial para trocar o nome da conta offline rapidamente.
+ */
+@Composable
+fun OfflineAccountHomeCard(
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val currentAccount by AccountsManager.currentAccountFlow.collectAsStateWithLifecycle()
+    val allAccounts by AccountsManager.accountsFlow.collectAsStateWithLifecycle()
+
+    val isUsingMicrosoft = currentAccount?.isMicrosoftAccount() == true
+    val offlineName = remember(currentAccount, allAccounts) {
+        currentAccount?.takeIf { it.isLocalAccount() }?.username
+            ?: allAccounts.firstOrNull { it.isLocalAccount() }?.username
+            ?: "Jogador"
+    }
+
+    var nameInput by remember { mutableStateOf(offlineName) }
+    LaunchedEffect(offlineName) {
+        nameInput = offlineName
+    }
+
+    fun applyName() {
+        val trimmed = nameInput.trim()
+        if (trimmed.isEmpty()) {
+            Toast.makeText(context, "Digite um nome para jogar.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (AccountsManager.saveOfflineUsername(trimmed)) {
+            focusManager.clearFocus()
+            Toast.makeText(context, "Nome salvo: $trimmed", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    BackgroundCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_person_outlined),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = if (isUsingMicrosoft) {
+                        "Conta Microsoft ativa (${currentAccount?.username.orEmpty()})"
+                    } else {
+                        "Seu nome no jogo (conta offline)"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { if (it.length <= 20) nameInput = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    placeholder = { Text("Digite seu nome") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { applyName() }),
+                )
+
+                FilledTonalButton(
+                    enabled = nameInput.trim().isNotEmpty() && (isUsingMicrosoft || nameInput.trim() != offlineName),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    onClick = { applyName() },
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_check),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (isUsingMicrosoft) "Usar offline" else "Salvar",
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Botão mais afastado na tela inicial para conectar uma conta Microsoft original.
+ */
+@Composable
+fun MicrosoftLoginHomeCard(
+    modifier: Modifier = Modifier,
+) {
+    val onConnectMicrosoft = LocalConnectMicrosoftAccount.current
+    val currentAccount by AccountsManager.currentAccountFlow.collectAsStateWithLifecycle()
+    val isMicrosoft = currentAccount?.isMicrosoftAccount() == true
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 20.dp),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        OutlinedButton(
+            onClick = onConnectMicrosoft,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_login),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = if (isMicrosoft) "Trocar conta Microsoft" else "Conectar conta Microsoft",
+                maxLines = 1,
+            )
         }
     }
 }
