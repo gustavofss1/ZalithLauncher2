@@ -354,7 +354,15 @@ private class GameViewModel(
     private fun getLayout(layoutFile: File? = currentControlFile): ControlLayout {
         return layoutFile?.let {
             try {
-                loadLayoutFromFile(it)
+                val loaded = loadLayoutFromFile(it)
+                if (loaded.info.author.default == "MovTery" &&
+                    loaded.info.name.default == "default" &&
+                    loaded.info.versionCode < 2
+                ) {
+                    EmptyControlLayout
+                } else {
+                    loaded
+                }
             } catch (e: Exception) {
                 Logger.warning(TAG, "Failed to load control layout: $it", e)
                 null

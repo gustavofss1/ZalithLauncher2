@@ -46,7 +46,7 @@ import java.io.File
 import java.io.InputStream
 
 private const val TAG = "ControlManager"
-private const val FORJA_LAYOUT_MIGRATION_KEY = "forja_clean_layout_v1"
+private const val FORJA_LAYOUT_MIGRATION_KEY = "forja_clean_layout_v2"
 
 /**
  * 控制布局管理者
@@ -100,13 +100,18 @@ object ControlManager {
 
         files.forEach { file ->
             runCatching {
-                val layout = loadLayoutFromFileUncheck(file)
-                val isOldDefault = layout.info.name.default == "default" &&
-                    layout.info.author.default == "MovTery" &&
-                    layout.info.versionCode == 0
+                val raw = file.readText()
+                val hasLegacyGui = raw.contains("6df122c8cbf3") || raw.contains("166b980299c8420ab8")
+                val layout = runCatching { loadLayoutFromFileUncheck(file) }.getOrNull()
+                val isOldDefault = hasLegacyGui || (
+                    layout != null &&
+                        layout.info.name.default == "default" &&
+                        layout.info.author.default == "MovTery" &&
+                        layout.info.versionCode < 2
+                )
                 if (isOldDefault) {
                     context.copyAssetFile(fileName = "default_layout.json", output = file, overwrite = true)
-                    Logger.info(TAG, "Updated legacy default control layout: ${file.name}")
+                    Logger.info(TAG, "Updated legacy default control layout to empty v2: ${file.name}")
                 }
             }.onFailure { e ->
                 Logger.warning(TAG, "Failed to inspect control layout ${file.name}", e)

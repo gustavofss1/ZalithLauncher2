@@ -409,6 +409,7 @@ buildKeys {
     string("URL_HOME", launcherUrl, true)
     string("CURSEFORGE_API", getKeyFromLocal("CURSEFORGE_API_KEY", ".curseforge_api.txt", defaultCurseForgeApiKey), true)
     string("BUILD_ARCH", projectArch)
+    string("BUILD_TIME_MS", System.currentTimeMillis().toString())
 }
 
 dependencies {

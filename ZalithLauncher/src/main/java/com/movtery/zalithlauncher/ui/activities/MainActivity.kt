@@ -230,9 +230,10 @@ class MainActivity : BaseAppCompatActivity() {
         //初始化通知管理（创建渠道）
         NotificationManager.initManager(this)
 
-        //Verifica e instala/atualiza automaticamente o pacote do servidor
+        //Verifica e instala/atualiza automaticamente o pacote do servidor e checa atualização do app
         if (!isImporting) {
             ServerPackManager.checkAndAutoSync(this@MainActivity)
+            com.movtery.zalithlauncher.game.serverpack.AppSelfUpdater.checkForUpdateSilently()
         }
 
         //拉取当月赞助者数据

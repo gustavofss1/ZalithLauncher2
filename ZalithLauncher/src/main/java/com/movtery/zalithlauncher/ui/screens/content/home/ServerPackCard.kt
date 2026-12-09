@@ -58,6 +58,7 @@ import com.movtery.zalithlauncher.R
 import com.movtery.zalithlauncher.game.account.AccountsManager
 import com.movtery.zalithlauncher.game.account.isLocalAccount
 import com.movtery.zalithlauncher.game.account.isMicrosoftAccount
+import com.movtery.zalithlauncher.game.serverpack.AppSelfUpdater
 import com.movtery.zalithlauncher.game.serverpack.ServerPackManager
 import com.movtery.zalithlauncher.ui.components.BackgroundCard
 import com.movtery.zalithlauncher.ui.components.SimpleAlertDialog
@@ -296,22 +297,61 @@ fun OfflineAccountHomeCard(
 }
 
 /**
- * Botão mais afastado na tela inicial para conectar uma conta Microsoft original.
+ * Barra inferior mais afastada na tela inicial com os botões "Atualizar app" e "Conectar conta Microsoft".
  */
 @Composable
 fun MicrosoftLoginHomeCard(
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val onConnectMicrosoft = LocalConnectMicrosoftAccount.current
     val currentAccount by AccountsManager.currentAccountFlow.collectAsStateWithLifecycle()
+    val appUpdateState by AppSelfUpdater.uiState.collectAsStateWithLifecycle()
     val isMicrosoft = currentAccount?.isMicrosoftAccount() == true
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(top = 20.dp),
-        horizontalArrangement = Arrangement.End,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (appUpdateState.hasUpdate) {
+            Button(
+                enabled = !appUpdateState.isDownloading,
+                onClick = { AppSelfUpdater.startSelfUpdate(context) },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_update),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Atualizar app (nova versão)",
+                    maxLines = 1,
+                )
+            }
+        } else {
+            OutlinedButton(
+                enabled = !appUpdateState.isDownloading,
+                onClick = { AppSelfUpdater.startSelfUpdate(context) },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_update),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Atualizar app",
+                    maxLines = 1,
+                )
+            }
+        }
+
         OutlinedButton(
             onClick = onConnectMicrosoft,
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
@@ -331,7 +371,7 @@ fun MicrosoftLoginHomeCard(
 }
 
 /**
- * Exibe o progresso da instalação/atualização do pacote dentro do app (sem fechar o launcher).
+ * Exibe o progresso da instalação/atualização do pacote e do próprio app dentro do launcher.
  */
 @Composable
 fun ServerPackDialogHost(
@@ -339,9 +379,11 @@ fun ServerPackDialogHost(
 ) {
     val activeInstaller by ServerPackManager.activeInstaller.collectAsStateWithLifecycle()
     val errorMsg by ServerPackManager.errorDialog.collectAsStateWithLifecycle()
+    val appUpdateTasks by AppSelfUpdater.activeTasks.collectAsStateWithLifecycle()
+    val appUpdateError by AppSelfUpdater.errorDialog.collectAsStateWithLifecycle()
 
-    LaunchedEffect(activeInstaller != null) {
-        onKeepScreenChanged(activeInstaller != null)
+    LaunchedEffect(activeInstaller != null || appUpdateTasks.isNotEmpty()) {
+        onKeepScreenChanged(activeInstaller != null || appUpdateTasks.isNotEmpty())
     }
 
     val installer = activeInstaller
@@ -358,12 +400,29 @@ fun ServerPackDialogHost(
         }
     }
 
+    if (appUpdateTasks.isNotEmpty()) {
+        TitleTaskFlowDialog(
+            title = "Atualizando o aplicativo",
+            tasks = appUpdateTasks,
+            onCancel = { AppSelfUpdater.cancelUpdate() },
+        )
+    }
+
     errorMsg?.let { message ->
         SimpleAlertDialog(
             title = "Não foi possível atualizar o pacote",
             text = message,
             confirmText = "OK",
             onDismiss = { ServerPackManager.dismissError() },
+        )
+    }
+
+    appUpdateError?.let { message ->
+        SimpleAlertDialog(
+            title = "Não foi possível atualizar o aplicativo",
+            text = message,
+            confirmText = "OK",
+            onDismiss = { AppSelfUpdater.dismissError() },
         )
     }
 }
