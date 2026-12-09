@@ -25,6 +25,7 @@ import com.movtery.zalithlauncher.context.copyAssetFile
 import com.movtery.zalithlauncher.game.version.installed.Version
 import com.movtery.zalithlauncher.utils.logging.Logger
 import com.movtery.zalithlauncher.utils.string.splitPreservingQuotes
+import com.tencent.mmkv.MMKV
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -32,6 +33,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "MCOptions"
+private const val FORJA_MUSIC_ZERO_MIGRATION_KEY = "forja_music_default_zero_v1"
 
 object MCOptions {
     private val lock = Any()
@@ -59,7 +61,25 @@ object MCOptions {
             }
 
             loadInternal()
+            applyDefaultMusicVolumeOnce(optionsFile)
             setupFileObserver()
+        }
+    }
+
+    private fun applyDefaultMusicVolumeOnce(optionsFile: File) {
+        runCatching {
+            val prefs = MMKV.mmkvWithID("forja_server_pack", MMKV.MULTI_PROCESS_MODE)
+            val migrationKey = "${FORJA_MUSIC_ZERO_MIGRATION_KEY}_${optionsFile.absolutePath}"
+            if (prefs.decodeBool(migrationKey, false)) return
+            if (parameterMap["soundCategory_music"] != "0.0") {
+                parameterMap["soundCategory_music"] = "0.0"
+                if (optionsFile.exists()) {
+                    writeFileAtomically(optionsFile)
+                }
+            }
+            prefs.encode(migrationKey, true)
+        }.onFailure {
+            Logger.warning(TAG, "Failed to apply default music volume!", it)
         }
     }
 
