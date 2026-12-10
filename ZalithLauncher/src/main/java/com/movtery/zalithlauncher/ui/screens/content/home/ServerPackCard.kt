@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -56,13 +57,19 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.movtery.zalithlauncher.R
 import com.movtery.zalithlauncher.game.account.AccountsManager
+import com.movtery.zalithlauncher.game.account.OfficialUsernameCheckResult
+import com.movtery.zalithlauncher.game.account.OfficialUsernameChecker
 import com.movtery.zalithlauncher.game.account.isLocalAccount
 import com.movtery.zalithlauncher.game.account.isMicrosoftAccount
 import com.movtery.zalithlauncher.game.serverpack.AppSelfUpdater
 import com.movtery.zalithlauncher.game.serverpack.ServerPackManager
 import com.movtery.zalithlauncher.ui.components.BackgroundCard
 import com.movtery.zalithlauncher.ui.components.SimpleAlertDialog
+import com.movtery.zalithlauncher.ui.screens.content.elements.OfficialUsernameStatusRow
+import com.movtery.zalithlauncher.ui.screens.content.elements.OfficialUsernameTakenDialog
 import com.movtery.zalithlauncher.ui.screens.content.elements.TitleTaskFlowDialog
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Callback fornecido pela LauncherScreen para abrir o login de conta Microsoft. */
 val LocalConnectMicrosoftAccount = staticCompositionLocalOf<() -> Unit> { {} }
@@ -201,6 +208,7 @@ fun OfflineAccountHomeCard(
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val coroutineScope = rememberCoroutineScope()
     val currentAccount by AccountsManager.currentAccountFlow.collectAsStateWithLifecycle()
     val allAccounts by AccountsManager.accountsFlow.collectAsStateWithLifecycle()
 
@@ -216,15 +224,67 @@ fun OfflineAccountHomeCard(
         nameInput = offlineName
     }
 
+    var officialCheck by remember {
+        mutableStateOf<OfficialUsernameCheckResult>(OfficialUsernameCheckResult.Idle)
+    }
+    var isCheckingOnSave by remember { mutableStateOf(false) }
+    var pendingTakenConfirmation by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    LaunchedEffect(nameInput) {
+        val trimmed = nameInput.trim()
+        if (trimmed.isEmpty()) {
+            officialCheck = OfficialUsernameCheckResult.Idle
+            return@LaunchedEffect
+        }
+        val cached = OfficialUsernameChecker.getCached(trimmed)
+        if (cached != null) {
+            officialCheck = cached
+        } else {
+            delay(450)
+            officialCheck = OfficialUsernameCheckResult.Checking
+            officialCheck = OfficialUsernameChecker.check(trimmed)
+        }
+    }
+
+    fun commitName(trimmed: String) {
+        if (AccountsManager.saveOfflineUsername(trimmed)) {
+            focusManager.clearFocus()
+            Toast.makeText(context, "Nome salvo: $trimmed", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun applyName() {
         val trimmed = nameInput.trim()
         if (trimmed.isEmpty()) {
             Toast.makeText(context, "Digite um nome para jogar.", Toast.LENGTH_SHORT).show()
             return
         }
-        if (AccountsManager.saveOfflineUsername(trimmed)) {
-            focusManager.clearFocus()
-            Toast.makeText(context, "Nome salvo: $trimmed", Toast.LENGTH_SHORT).show()
+        if (isCheckingOnSave) return
+
+        val cached = OfficialUsernameChecker.getCached(trimmed)
+        if (cached != null) {
+            officialCheck = cached
+            if (cached is OfficialUsernameCheckResult.Taken) {
+                pendingTakenConfirmation = trimmed to cached.officialName
+            } else {
+                commitName(trimmed)
+            }
+        } else {
+            coroutineScope.launch {
+                isCheckingOnSave = true
+                officialCheck = OfficialUsernameCheckResult.Checking
+                val result = try {
+                    OfficialUsernameChecker.check(trimmed)
+                } finally {
+                    isCheckingOnSave = false
+                }
+                officialCheck = result
+                if (result is OfficialUsernameCheckResult.Taken) {
+                    pendingTakenConfirmation = trimmed to result.officialName
+                } else {
+                    commitName(trimmed)
+                }
+            }
         }
     }
 
@@ -270,21 +330,29 @@ fun OfflineAccountHomeCard(
                     onValueChange = { if (it.length <= 20) nameInput = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
+                    isError = officialCheck is OfficialUsernameCheckResult.Taken,
                     placeholder = { Text("Digite seu nome") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { applyName() }),
                 )
 
                 FilledTonalButton(
-                    enabled = nameInput.trim().isNotEmpty() && (isUsingMicrosoft || nameInput.trim() != offlineName),
+                    enabled = !isCheckingOnSave && nameInput.trim().isNotEmpty() && (isUsingMicrosoft || nameInput.trim() != offlineName),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     onClick = { applyName() },
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_check),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
+                    if (isCheckingOnSave) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_check),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = if (isUsingMicrosoft) "Usar offline" else "Salvar",
@@ -292,7 +360,22 @@ fun OfflineAccountHomeCard(
                     )
                 }
             }
+
+            OfficialUsernameStatusRow(state = officialCheck)
         }
+    }
+
+    pendingTakenConfirmation?.let { (enteredName, officialName) ->
+        OfficialUsernameTakenDialog(
+            officialName = officialName,
+            onUseAnyway = {
+                pendingTakenConfirmation = null
+                commitName(enteredName)
+            },
+            onDismiss = {
+                pendingTakenConfirmation = null
+            },
+        )
     }
 }
 

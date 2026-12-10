@@ -76,6 +76,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -116,6 +117,8 @@ import com.movtery.zalithlauncher.R
 import com.movtery.zalithlauncher.game.account.Account
 import com.movtery.zalithlauncher.game.account.AccountType
 import com.movtery.zalithlauncher.game.account.AccountsManager
+import com.movtery.zalithlauncher.game.account.OfficialUsernameCheckResult
+import com.movtery.zalithlauncher.game.account.OfficialUsernameChecker
 import com.movtery.zalithlauncher.game.account.accountErrorText
 import com.movtery.zalithlauncher.game.account.accountUUID
 import com.movtery.zalithlauncher.game.account.auth_server.data.AuthServer
@@ -162,6 +165,8 @@ import com.movtery.zalithlauncher.ui.theme.onItemColor
 import com.movtery.zalithlauncher.utils.animation.getAnimateTween
 import com.movtery.zalithlauncher.utils.logging.Logger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -769,11 +774,100 @@ fun MicrosoftLoginMethodDialog(
 private val localNamePattern = Pattern.compile("[^a-zA-Z0-9_]")
 
 @Composable
+fun OfficialUsernameStatusRow(
+    state: OfficialUsernameCheckResult,
+    modifier: Modifier = Modifier,
+) {
+    if (state is OfficialUsernameCheckResult.Idle) return
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        when (state) {
+            is OfficialUsernameCheckResult.Idle -> Unit
+            is OfficialUsernameCheckResult.Checking -> {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 2.dp,
+                )
+                Text(
+                    text = "Verificando se já existe conta oficial com esse nome…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            is OfficialUsernameCheckResult.Taken -> {
+                Icon(
+                    painter = painterResource(R.drawable.ic_warning_filled),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "Atenção: já existe uma conta oficial do Minecraft com o nome \"${state.officialName}\".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            is OfficialUsernameCheckResult.Available -> {
+                Icon(
+                    painter = painterResource(R.drawable.ic_check),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "Nome livre — nenhuma conta oficial encontrada.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+
+            is OfficialUsernameCheckResult.Error -> {
+                Icon(
+                    painter = painterResource(R.drawable.ic_info_outlined),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "Não foi possível verificar agora (sem conexão com a Mojang).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun OfficialUsernameTakenDialog(
+    officialName: String,
+    onUseAnyway: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SimpleAlertDialog(
+        title = "Nome já usado por conta oficial",
+        text = "Já existe uma conta oficial do Minecraft com o nome \"$officialName\".\n\nUsar esse nome pode dar conflito ao entrar no servidor. Deseja escolher outro nome ou usar mesmo assim?",
+        confirmText = "Usar mesmo assim",
+        dismissText = "Escolher outro",
+        onConfirm = onUseAnyway,
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
 fun LocalLoginDialog(
     onDismissRequest: () -> Unit,
     onConfirm: (isUserNameInvalid: Boolean, userName: String, userUUID: String?) -> Unit,
     openLink: (url: String) -> Unit
 ) {
+    val coroutineScope = rememberCoroutineScope()
+
     /** 用户输入的用户名 */
     var userName by rememberSaveable { mutableStateOf("") }
 
@@ -785,6 +879,28 @@ fun LocalLoginDialog(
 
     /** 用户输入的UUID */
     var userUUID by rememberSaveable { mutableStateOf("") }
+
+    var officialCheck by remember {
+        mutableStateOf<OfficialUsernameCheckResult>(OfficialUsernameCheckResult.Idle)
+    }
+    var isCheckingOnConfirm by remember { mutableStateOf(false) }
+    var pendingTakenName by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(userName) {
+        val trimmed = userName.trim()
+        if (trimmed.length !in 3..16 || localNamePattern.matcher(trimmed).find()) {
+            officialCheck = OfficialUsernameCheckResult.Idle
+            return@LaunchedEffect
+        }
+        val cached = OfficialUsernameChecker.getCached(trimmed)
+        if (cached != null) {
+            officialCheck = cached
+        } else {
+            delay(450)
+            officialCheck = OfficialUsernameCheckResult.Checking
+            officialCheck = OfficialUsernameChecker.check(trimmed)
+        }
+    }
 
     /** 根据用户名生成的待定UUID */
     val pendingUUID = remember(userName) {
@@ -808,6 +924,25 @@ fun LocalLoginDialog(
     }
 
     var editUUID by rememberSaveable { mutableStateOf(false) }
+
+    fun submitAccount() {
+        if (userName.isNotEmpty()) {
+            if (userUUID.isNotEmpty()) {
+                runCatching {
+                    val uuid = accountUUID(userUUID)
+                    val uuidString = accountUUID(uuid)
+                    onConfirm(isUserNameInvalid, userName, uuidString)
+                }
+            } else {
+                //如果未填写UUID，则默认使用待定UUID
+                onConfirm(
+                    isUserNameInvalid,
+                    userName,
+                    pendingUUID.takeIf { it.isNotEmpty() }
+                )
+            }
+        }
+    }
 
     AppDialog(
         onDismissRequest = onDismissRequest,
@@ -879,6 +1014,11 @@ fun LocalLoginDialog(
                             },
                             singleLine = true,
                             shape = MaterialTheme.shapes.large
+                        )
+
+                        OfficialUsernameStatusRow(
+                            state = officialCheck,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
                         )
 
                         FlowRow(
@@ -996,30 +1136,65 @@ fun LocalLoginDialog(
                         }
                         Button(
                             modifier = Modifier.weight(1f),
+                            enabled = !isCheckingOnConfirm,
                             onClick = {
-                                if (userName.isNotEmpty()) {
-                                    if (userUUID.isNotEmpty()) {
-                                        runCatching {
-                                            val uuid = accountUUID(userUUID)
-                                            val uuidString = accountUUID(uuid)
-                                            onConfirm(isUserNameInvalid, userName, uuidString)
+                                if (userName.isNotEmpty() && !isCheckingOnConfirm) {
+                                    val trimmed = userName.trim()
+                                    val cached = OfficialUsernameChecker.getCached(trimmed)
+                                    if (cached != null) {
+                                        officialCheck = cached
+                                        if (cached is OfficialUsernameCheckResult.Taken) {
+                                            pendingTakenName = cached.officialName
+                                        } else {
+                                            submitAccount()
                                         }
                                     } else {
-                                        //如果未填写UUID，则默认使用待定UUID
-                                        onConfirm(
-                                            isUserNameInvalid,
-                                            userName,
-                                            pendingUUID.takeIf { it.isNotEmpty() })
+                                        coroutineScope.launch {
+                                            isCheckingOnConfirm = true
+                                            officialCheck = OfficialUsernameCheckResult.Checking
+                                            val result = try {
+                                                OfficialUsernameChecker.check(trimmed)
+                                            } finally {
+                                                isCheckingOnConfirm = false
+                                            }
+                                            officialCheck = result
+                                            if (result is OfficialUsernameCheckResult.Taken) {
+                                                pendingTakenName = result.officialName
+                                            } else {
+                                                submitAccount()
+                                            }
+                                        }
                                     }
                                 }
                             }
                         ) {
-                            MarqueeText(text = stringResource(R.string.generic_confirm))
+                            if (isCheckingOnConfirm) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                            } else {
+                                MarqueeText(text = stringResource(R.string.generic_confirm))
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    pendingTakenName?.let { takenName ->
+        OfficialUsernameTakenDialog(
+            officialName = takenName,
+            onUseAnyway = {
+                pendingTakenName = null
+                submitAccount()
+            },
+            onDismiss = {
+                pendingTakenName = null
+            },
+        )
     }
 }
 
