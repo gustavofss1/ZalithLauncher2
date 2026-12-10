@@ -55,10 +55,10 @@ object OfficialUsernameChecker {
     private val cache = ConcurrentHashMap<String, OfficialUsernameCheckResult>()
 
     private val httpClient: OkHttpClient by lazy {
-        createOkHttpClientBuilder {
-            connectTimeout(5, TimeUnit.SECONDS)
-            readTimeout(5, TimeUnit.SECONDS)
-            callTimeout(6, TimeUnit.SECONDS)
+        createOkHttpClientBuilder { builder ->
+            builder.connectTimeout(5, TimeUnit.SECONDS)
+            builder.readTimeout(5, TimeUnit.SECONDS)
+            builder.callTimeout(6, TimeUnit.SECONDS)
         }.build()
     }
 
