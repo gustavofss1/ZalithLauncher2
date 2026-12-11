@@ -27,6 +27,20 @@ jobs:
     if: success()
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            ZalithLauncher/gradle.properties
+          sparse-checkout-cone-mode: false
+
+      - name: Read launcher version code
+        id: version
+        run: |
+          CODE=$(grep -E '^launcher_version_code=' ZalithLauncher/gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "Launcher version code: $CODE"
+
       - name: Download APKs
         uses: actions/download-artifact@v8
         with:
@@ -48,6 +62,8 @@ jobs:
 
             - **arm64-v8a**: recomendado para a maioria dos celulares Android (arquivo menor).
             - **universal (sem sufixo)**: compatível com qualquer Android.
+
+            Build: ${{ steps.version.outputs.code }}
           make_latest: true
           files: ./apks/*.apk
           fail_on_unmatched_files: true

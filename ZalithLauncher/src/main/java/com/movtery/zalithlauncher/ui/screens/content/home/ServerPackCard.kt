@@ -147,7 +147,7 @@ fun ServerPackHomeCard(
 
             if (uiState.hasUpdate || !uiState.isInstalled) {
                 Button(
-                    enabled = !uiState.isInstalling,
+                    enabled = !uiState.isInstalling && !uiState.isChecking,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     onClick = { ServerPackManager.startInstallOrUpdate(context) },
                 ) {
@@ -166,13 +166,13 @@ fun ServerPackHomeCard(
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = buttonLabel,
+                        text = if (uiState.isChecking) "Verificando…" else buttonLabel,
                         maxLines = 1,
                     )
                 }
             } else {
                 FilledTonalButton(
-                    enabled = !uiState.isInstalling,
+                    enabled = !uiState.isInstalling && !uiState.isChecking,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     onClick = { ServerPackManager.startInstallOrUpdate(context) },
                 ) {
@@ -190,7 +190,7 @@ fun ServerPackHomeCard(
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = buttonLabel,
+                        text = if (uiState.isChecking) "Verificando…" else buttonLabel,
                         maxLines = 1,
                     )
                 }
@@ -401,35 +401,50 @@ fun MicrosoftLoginHomeCard(
     ) {
         if (appUpdateState.hasUpdate) {
             Button(
-                enabled = !appUpdateState.isDownloading,
+                enabled = !appUpdateState.isDownloading && !appUpdateState.isChecking,
                 onClick = { AppSelfUpdater.startSelfUpdate(context) },
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_update),
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (appUpdateState.isChecking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_update),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Atualizar app (nova versão)",
+                    text = if (appUpdateState.isChecking) "Verificando…" else "Atualizar app (nova versão)",
                     maxLines = 1,
                 )
             }
         } else {
             OutlinedButton(
-                enabled = !appUpdateState.isDownloading,
+                enabled = !appUpdateState.isDownloading && !appUpdateState.isChecking,
                 onClick = { AppSelfUpdater.startSelfUpdate(context) },
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_update),
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (appUpdateState.isChecking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_update),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Atualizar app",
+                    text = if (appUpdateState.isChecking) "Verificando…" else "Atualizar app",
                     maxLines = 1,
                 )
             }

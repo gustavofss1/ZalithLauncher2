@@ -25,6 +25,7 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.movtery.zalithlauncher.BuildConfig
 import com.movtery.zalithlauncher.BuildKeys
 import com.movtery.zalithlauncher.R
 import com.movtery.zalithlauncher.coroutine.Task
@@ -72,9 +73,12 @@ private const val FALLBACK_ARM64_APK_URL =
     "https://github.com/gustavofss1/ZalithLauncher2/releases/download/latest/ZalithLauncher-2.9.2-arm64-v8a.apk"
 private val APK_DOWNLOAD_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(20L)
 private val BUILD_TIME_TOLERANCE_MS = TimeUnit.MINUTES.toMillis(15L)
+private val RELEASE_BUILD_CODE_REGEX = Regex("""Build:\s*(\d+)""")
 
 @Serializable
 private data class GitHubReleaseResponse(
+    @SerialName("body")
+    val body: String = "",
     @SerialName("assets")
     val assets: List<GitHubReleaseAsset> = emptyList(),
 )
@@ -89,6 +93,12 @@ private data class GitHubReleaseAsset(
     val updatedAt: String = "",
     @SerialName("browser_download_url")
     val downloadUrl: String = "",
+)
+
+private data class LatestReleaseInfo(
+    val asset: GitHubReleaseAsset,
+    val remoteVersionCode: Int?,
+    val isNewer: Boolean,
 )
 
 data class AppUpdateUiState(
@@ -141,7 +151,7 @@ object AppSelfUpdater {
         }
     }
 
-    private suspend fun fetchLatestAsset(): GitHubReleaseAsset? = withContext(Dispatchers.IO) {
+    private suspend fun fetchLatestReleaseInfo(): LatestReleaseInfo? = withContext(Dispatchers.IO) {
         val request = createRequestBuilder("$GITHUB_RELEASE_API_URL?t=${System.currentTimeMillis()}")
             .header("Accept", "application/vnd.github+json")
             .header("Cache-Control", "no-cache")
@@ -149,11 +159,32 @@ object AppSelfUpdater {
             .build()
 
         DOWNLOAD_OKHTTP_CLIENT.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@withContext null
+            if (!response.isSuccessful) {
+                throw IOException("Erro HTTP ${response.code} ao consultar atualizações do app.")
+            }
             val body = response.body.string()
             if (body.isBlank()) return@withContext null
             val release = GLOBAL_JSON.decodeFromString<GitHubReleaseResponse>(body)
-            selectMatchingAsset(release.assets)
+            val asset = selectMatchingAsset(release.assets) ?: return@withContext null
+            val remoteVersionCode = RELEASE_BUILD_CODE_REGEX
+                .find(release.body)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.toIntOrNull()
+
+            val isNewer = if (remoteVersionCode != null) {
+                remoteVersionCode > BuildConfig.VERSION_CODE
+            } else {
+                val remoteMillis = runCatching { Instant.parse(asset.updatedAt).toEpochMilli() }.getOrDefault(0L)
+                val localBuildMs = buildTimeMillis()
+                localBuildMs > 0L && remoteMillis > localBuildMs + BUILD_TIME_TOLERANCE_MS
+            }
+
+            LatestReleaseInfo(
+                asset = asset,
+                remoteVersionCode = remoteVersionCode,
+                isNewer = isNewer,
+            )
         }
     }
 
@@ -164,18 +195,15 @@ object AppSelfUpdater {
         scope.launch {
             _uiState.update { it.copy(isChecking = true) }
             try {
-                val asset = fetchLatestAsset()
-                if (asset != null) {
-                    val remoteMillis = runCatching { Instant.parse(asset.updatedAt).toEpochMilli() }.getOrDefault(0L)
-                    val localBuildMs = buildTimeMillis()
-                    val isNewer = localBuildMs > 0L && remoteMillis > localBuildMs + BUILD_TIME_TOLERANCE_MS
+                val info = fetchLatestReleaseInfo()
+                if (info != null) {
                     _uiState.update {
                         it.copy(
                             isChecking = false,
-                            hasUpdate = isNewer,
-                            latestApkUrl = asset.downloadUrl,
-                            latestApkName = asset.name,
-                            latestApkSize = asset.size,
+                            hasUpdate = info.isNewer,
+                            latestApkUrl = info.asset.downloadUrl,
+                            latestApkName = info.asset.name,
+                            latestApkSize = info.asset.size,
                         )
                     }
                 } else {
@@ -191,26 +219,78 @@ object AppSelfUpdater {
     }
 
     fun startSelfUpdate(context: Context) {
-        if (activeExecutor != null) return
+        if (activeExecutor != null || _uiState.value.isChecking) return
         val appContext = context.applicationContext
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appContext.packageManager.canRequestPackageInstalls()) {
-            Toast.makeText(
-                appContext,
-                "Ative 'Permitir desta fonte' para instalar a atualização e toque em Atualizar app novamente.",
-                Toast.LENGTH_LONG
-            ).show()
-            runCatching {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${appContext.packageName}")
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                appContext.startActivity(intent)
-            }
-            return
-        }
-
         _errorDialog.value = null
+
+        scope.launch {
+            _uiState.update { it.copy(isChecking = true) }
+            val info = try {
+                fetchLatestReleaseInfo()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Logger.warning(TAG, "Falha ao verificar atualização do app.", e)
+                _uiState.update { it.copy(isChecking = false) }
+                _errorDialog.value = e.message?.takeIf { it.isNotBlank() } ?: e.getMessageOrToString()
+                return@launch
+            }
+
+            if (info == null) {
+                _uiState.update { it.copy(isChecking = false) }
+                _errorDialog.value = "Nenhuma versão do aplicativo foi encontrada no servidor."
+                return@launch
+            }
+
+            _uiState.update {
+                it.copy(
+                    isChecking = false,
+                    hasUpdate = info.isNewer,
+                    latestApkUrl = info.asset.downloadUrl,
+                    latestApkName = info.asset.name,
+                    latestApkSize = info.asset.size,
+                )
+            }
+
+            if (!info.isNewer) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        appContext,
+                        "O app já está na versão mais recente!",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return@launch
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !appContext.packageManager.canRequestPackageInstalls()) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(
+                        appContext,
+                        "Ative 'Permitir desta fonte' para instalar a atualização e toque em Atualizar app novamente.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    runCatching {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:${appContext.packageName}")
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        appContext.startActivity(intent)
+                    }
+                }
+                return@launch
+            }
+
+            val downloadUrl = info.asset.downloadUrl.ifBlank { defaultFallbackUrl() }
+            beginApkDownload(appContext, downloadUrl)
+        }
+    }
+
+    private fun beginApkDownload(
+        appContext: Context,
+        downloadUrl: String,
+    ) {
+        if (activeExecutor != null) return
         val executor = TaskFlowExecutor(scope)
         activeExecutor = executor
         _uiState.update { it.copy(isDownloading = true) }
@@ -235,17 +315,12 @@ object AppSelfUpdater {
                             dispatcher = Dispatchers.IO,
                         ) { task ->
                             task.updateProgress(-1f)
-                            task.updateMessage(androidText("Buscando última versão…"))
-
-                            val asset = runCatching { fetchLatestAsset() }.getOrNull()
-                            val url = asset?.downloadUrl?.takeIf { it.isNotBlank() }
-                                ?: _uiState.value.latestApkUrl.takeIf { it.isNotBlank() }
-                                ?: defaultFallbackUrl()
+                            task.updateMessage(androidText("Preparando download…"))
 
                             FileUtils.deleteQuietly(apkDir)
                             apkDir.mkdirs()
 
-                            downloadApkFile(url = url, outputFile = apkFile, task = task)
+                            downloadApkFile(url = downloadUrl, outputFile = apkFile, task = task)
                         }
                     }
                 )

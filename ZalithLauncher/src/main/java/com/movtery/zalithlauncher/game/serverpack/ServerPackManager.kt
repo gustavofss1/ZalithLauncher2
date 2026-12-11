@@ -179,6 +179,88 @@ object ServerPackManager {
         if (_activeInstaller.value != null) return
         val appContext = context.applicationContext
 
+        if (isAutomatic) {
+            launchInstaller(appContext, isAutomatic = true)
+            return
+        }
+
+        if (_uiState.value.isChecking) return
+        _errorDialog.value = null
+
+        scope.launch {
+            _uiState.update { it.copy(isChecking = true, lastError = null) }
+            try {
+                GamePathManager.waitForRefresh()
+                VersionsManager.waitForRefresh()
+
+                val remote = fetchPortalConfig()
+                cachedPortalConfig = remote
+
+                val present = isManagedVersionPresent()
+                val installedVer = if (present) ServerPackPrefs.installedVersion else ""
+                val installedUrl = if (present) ServerPackPrefs.installedUrl else ""
+                val remoteUrl = remote.resolvedMobileUrl()
+                val remoteVer = remote.resolvedPackVersion()
+
+                val needsInstallOrUpdate = remoteUrl.isNotEmpty() && (
+                    !present ||
+                        remoteUrl != installedUrl ||
+                        (remoteVer.isNotEmpty() && remoteVer != installedVer)
+                )
+
+                _uiState.update {
+                    it.copy(
+                        isChecking = false,
+                        isInstalled = present,
+                        siteName = remote.resolvedSiteName(),
+                        installedVersion = installedVer,
+                        remoteVersion = remoteVer,
+                        remoteSize = remote.resolvedMobileSize(),
+                        hasUpdate = needsInstallOrUpdate,
+                        lastError = null,
+                    )
+                }
+
+                if (remoteUrl.isEmpty()) {
+                    _errorDialog.value = "Nenhum link de pacote disponível no site no momento."
+                    return@launch
+                }
+
+                if (!needsInstallOrUpdate) {
+                    scope.launch(Dispatchers.Main) {
+                        val msg = if (installedVer.isNotEmpty()) {
+                            "O pacote já está na versão mais recente (v$installedVer)!"
+                        } else {
+                            "O pacote já está na versão mais recente!"
+                        }
+                        Toast.makeText(appContext, msg, Toast.LENGTH_SHORT).show()
+                    }
+                    return@launch
+                }
+
+                launchInstaller(appContext, isAutomatic = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Logger.warning(TAG, "Erro ao verificar atualização do pacote do servidor.", e)
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: e.getMessageOrToString()
+                _uiState.update {
+                    it.copy(
+                        isChecking = false,
+                        lastError = msg,
+                    )
+                }
+                _errorDialog.value = msg
+            }
+        }
+    }
+
+    private fun launchInstaller(
+        appContext: Context,
+        isAutomatic: Boolean,
+    ) {
+        if (_activeInstaller.value != null) return
+
         _errorDialog.value = null
         val installer = ServerPackInstaller(
             context = appContext,
